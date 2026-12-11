@@ -12,7 +12,8 @@ fork adds.
   `tsconfig.next.json`): the MCP endpoint at `/mcp`, plus the OAuth endpoints
   claude.ai needs.
 - **Sign in with YNAB**: each request acts with the signed-in user's own YNAB
-  token. Only the YNAB user in `ALLOWED_YNAB_USER_ID` is let in.
+  token. Only the YNAB user in `ALLOWED_YNAB_USER_ID` is let in, unless it is
+  set to `*`, which lets in any YNAB account.
 - **Writes are off by default**: tools that change YNAB are hidden unless
   `YNAB_ALLOW_WRITES=true`. Upstream's `YNAB_READ_ONLY=true` still turns them
   off when both are set.
@@ -90,7 +91,7 @@ npm run build:next
    - `MCP_PUBLIC_URL`: the public base URL, e.g. `https://<your-app>.vercel.app` (no trailing slash).
    - `OAUTH_SIGNING_SECRET`: at least 32 random characters. It signs and encrypts every token; rotating it signs out every client.
    - `YNAB_OAUTH_CLIENT_ID` and `YNAB_OAUTH_CLIENT_SECRET`: from the YNAB OAuth application.
-   - `ALLOWED_YNAB_USER_ID`: the one YNAB user id allowed to sign in. Sign in once and the refusal page shows it.
+   - `ALLOWED_YNAB_USER_ID`: the one YNAB user id allowed to sign in. Sign in once and the refusal page shows it. Set it to `*` to let any YNAB account sign in: each sign-in reaches only its own plans, but anyone can then use your deployment and your YNAB OAuth application, and `YNAB_ALLOW_WRITES` applies to all of them. Leaving it unset does not open the server; OAuth stays off.
    - `YNAB_ALLOW_WRITES`: (optional) set to `true` to expose tools that change YNAB. Off by default, so the server is read-only.
    - `YNAB_PLAN_ID`: (optional) default plan used when a tool is not given one. `YNAB_BUDGET_ID` still works.
    - `MCP_API_KEY` and `YNAB_API_TOKEN`: (optional) only for clients that can only send a fixed bearer. They send `Authorization: Bearer <MCP_API_KEY>`, and the server acts with the `YNAB_API_TOKEN` personal access token. Leave both unset to accept YNAB sign-in only.

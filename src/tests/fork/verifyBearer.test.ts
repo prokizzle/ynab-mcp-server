@@ -57,6 +57,18 @@ describe('verifyBearer', () => {
       expect(await verifyBearer(req, token)).toBeUndefined();
     });
 
+    it('accepts tokens for any YNAB user when ALLOWED_YNAB_USER_ID is "*"', async () => {
+      process.env.ALLOWED_YNAB_USER_ID = '*';
+      const token = accessToken(grant({ userId: OTHER_USER, accessToken: 'ynab-access-other' }));
+      const info = await verifyBearer(req, token);
+      expect(info?.extra?.ynabToken).toBe('ynab-access-other');
+    });
+
+    it('stays unconfigured when ALLOWED_YNAB_USER_ID is unset, so a missing value never opens the server', async () => {
+      delete process.env.ALLOWED_YNAB_USER_ID;
+      await expect(verifyBearer(req, 'anything')).rejects.toThrow();
+    });
+
     it('rejects tokens signed with a different secret', async () => {
       const token = accessToken();
       process.env.OAUTH_SIGNING_SECRET = 't'.repeat(40);
