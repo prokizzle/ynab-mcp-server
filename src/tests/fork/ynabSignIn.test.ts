@@ -1,24 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createHash, randomBytes } from 'node:crypto';
-import { oauthConfig, sign } from '../../../lib/oauth';
+import { createHash } from 'node:crypto';
 import { verifyBearer } from '../../../lib/verify-bearer';
-import { GET as authorize } from '../../../app/authorize/route';
 import { GET as callback } from '../../../app/ynab/callback/route';
 import { POST as token } from '../../../app/token/route';
 import { ALLOWED_USER, OTHER_USER, restoreEnv, saveAndClearEnv, setOAuthEnv } from './oauthTestUtils';
-
-const BASE = 'https://example.test';
-const CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
-const b64url = (b: Buffer) => b.toString('base64url');
-
-function pkce() {
-  const verifier = b64url(randomBytes(32));
-  return { verifier, challenge: b64url(createHash('sha256').update(verifier).digest()) };
-}
-
-function registeredClient() {
-  return sign('client', { redirect_uris: [CLAUDE_CALLBACK], iat: 0 }, oauthConfig().signingSecret);
-}
+import { BASE, CLAUDE_CALLBACK, b64url, pkce, registeredClient, startSignIn } from './signInFlow';
 
 interface YnabStub {
   userId: string;
@@ -57,22 +43,6 @@ function stubYnab(stub: YnabStub) {
   }));
 }
 
-/** Runs /authorize and returns what the browser would carry to the callback. */
-function startSignIn(clientId: string, claudePkce = pkce(), state = 'claude-state') {
-  const url = new URL(`${BASE}/authorize`);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('client_id', clientId);
-  url.searchParams.set('redirect_uri', CLAUDE_CALLBACK);
-  url.searchParams.set('code_challenge', claudePkce.challenge);
-  url.searchParams.set('code_challenge_method', 'S256');
-  url.searchParams.set('state', state);
-  const res = authorize(new Request(url));
-  const location = new URL(res.headers.get('location') ?? 'about:blank');
-  const setCookie = res.headers.get('set-cookie') ?? '';
-  const cookie = setCookie.split(';')[0];
-  return { res, location, setCookie, cookie, ynabState: location.searchParams.get('state') ?? '', claudePkce };
-}
-
 function finish(ynabState: string, cookie: string, code = 'ynab-auth-code') {
   const url = new URL(`${BASE}/ynab/callback`);
   url.searchParams.set('code', code);
@@ -104,9 +74,9 @@ describe('sign in with YNAB', () => {
     restoreEnv(saved);
   });
 
-  it('sends the browser to YNAB with state, PKCE, no scope, and an HttpOnly login cookie', () => {
-    const { res, location, setCookie } = startSignIn(registeredClient());
-    expect(res.status).toBe(302);
+  it('sends the browser to YNAB with state, PKCE, no scope, and an HttpOnly login cookie', async () => {
+    const { res, location, setCookie } = await startSignIn(registeredClient());
+    expect(res.status).toBe(303);
     expect(location.origin + location.pathname).toBe('https://app.ynab.com/oauth/authorize');
     expect(location.searchParams.get('client_id')).toBe('ynab-client-id');
     expect(location.searchParams.get('redirect_uri')).toBe(`${BASE}/ynab/callback`);
@@ -122,7 +92,7 @@ describe('sign in with YNAB', () => {
 
   it('allowed YNAB user: full flow issues tokens that carry that user\'s YNAB token', async () => {
     const clientId = registeredClient();
-    const s = startSignIn(clientId);
+    const s = await startSignIn(clientId);
     const res = await finish(s.ynabState, s.cookie);
     expect(res.status).toBe(303);
     const back = new URL(res.headers.get('location') ?? '');
@@ -154,15 +124,15 @@ describe('sign in with YNAB', () => {
 
   it('returns Claude\'s state unchanged, including long non-ASCII states', async () => {
     const longState = 'é🙂'.repeat(682); // 2,046 UTF-16 units, about 4 KB as UTF-8
-    const s = startSignIn(registeredClient(), pkce(), longState);
-    expect(s.res.status).toBe(302);
+    const s = await startSignIn(registeredClient(), pkce(), longState);
+    expect(s.res.status).toBe(303);
     const res = await finish(s.ynabState, s.cookie);
     const back = new URL(res.headers.get('location') ?? '');
     expect(back.searchParams.get('state')).toBe(longState);
   });
 
-  it('oversized state: refused on a page, never cut short or sent on', () => {
-    const s = startSignIn(registeredClient(), pkce(), 'x'.repeat(2049));
+  it('oversized state: refused on a page, never cut short or sent on', async () => {
+    const s = await startSignIn(registeredClient(), pkce(), 'x'.repeat(2049));
     expect(s.res.status).toBe(400);
     expect(s.res.headers.get('location')).toBeNull();
     expect(s.res.headers.get('set-cookie')).toBeNull();
@@ -170,7 +140,7 @@ describe('sign in with YNAB', () => {
 
   it('other YNAB user: refused, no code issued', async () => {
     stub.userId = OTHER_USER;
-    const s = startSignIn(registeredClient());
+    const s = await startSignIn(registeredClient());
     const res = await finish(s.ynabState, s.cookie);
     expect(res.status).toBe(403);
     expect(res.headers.get('location')).toBeNull();
@@ -180,7 +150,7 @@ describe('sign in with YNAB', () => {
   it('any YNAB user: code issued when ALLOWED_YNAB_USER_ID is "*"', async () => {
     process.env.ALLOWED_YNAB_USER_ID = '*';
     stub.userId = OTHER_USER;
-    const s = startSignIn(registeredClient());
+    const s = await startSignIn(registeredClient());
     const res = await finish(s.ynabState, s.cookie);
     expect(res.status).toBe(303);
     const back = new URL(res.headers.get('location') ?? '');
@@ -188,7 +158,7 @@ describe('sign in with YNAB', () => {
   });
 
   it('tampered state: refused before anything is sent to YNAB', async () => {
-    const s = startSignIn(registeredClient());
+    const s = await startSignIn(registeredClient());
     const tampered = s.ynabState.slice(0, -2) + (s.ynabState.endsWith('A') ? 'BB' : 'AA');
     const res = await finish(tampered, s.cookie);
     expect(res.status).toBe(400);
@@ -196,8 +166,8 @@ describe('sign in with YNAB', () => {
   });
 
   it('state from another browser (no or different login cookie): refused', async () => {
-    const a = startSignIn(registeredClient());
-    const b = startSignIn(registeredClient());
+    const a = await startSignIn(registeredClient());
+    const b = await startSignIn(registeredClient());
     expect((await finish(a.ynabState, '')).status).toBe(400);
     expect((await finish(a.ynabState, b.cookie)).status).toBe(400);
     expect(stub.calls).toHaveLength(0);
@@ -205,7 +175,7 @@ describe('sign in with YNAB', () => {
 
   it('YNAB declining the code sends Claude access_denied', async () => {
     stub.tokenStatus = 400;
-    const s = startSignIn(registeredClient());
+    const s = await startSignIn(registeredClient());
     const res = await finish(s.ynabState, s.cookie);
     const back = new URL(res.headers.get('location') ?? '');
     expect(back.searchParams.get('error')).toBe('access_denied');
@@ -215,7 +185,7 @@ describe('sign in with YNAB', () => {
   describe('refresh', () => {
     async function signedIn() {
       const clientId = registeredClient();
-      const s = startSignIn(clientId);
+      const s = await startSignIn(clientId);
       const back = new URL((await finish(s.ynabState, s.cookie)).headers.get('location') ?? '');
       const res = await tokenRequest({
         grant_type: 'authorization_code',
