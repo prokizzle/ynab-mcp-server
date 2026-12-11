@@ -177,6 +177,16 @@ describe('sign in with YNAB', () => {
     expect(await res.text()).toContain(OTHER_USER);
   });
 
+  it('any YNAB user: code issued when ALLOWED_YNAB_USER_ID is "*"', async () => {
+    process.env.ALLOWED_YNAB_USER_ID = '*';
+    stub.userId = OTHER_USER;
+    const s = startSignIn(registeredClient());
+    const res = await finish(s.ynabState, s.cookie);
+    expect(res.status).toBe(303);
+    const back = new URL(res.headers.get('location') ?? '');
+    expect(back.searchParams.get('code') ?? '').not.toBe('');
+  });
+
   it('tampered state: refused before anything is sent to YNAB', async () => {
     const s = startSignIn(registeredClient());
     const tampered = s.ynabState.slice(0, -2) + (s.ynabState.endsWith('A') ? 'BB' : 'AA');

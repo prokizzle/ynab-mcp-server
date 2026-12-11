@@ -18,7 +18,7 @@
  *   OAUTH_SIGNING_SECRET     Long random secret; signs everything and derives the encryption key
  *   YNAB_OAUTH_CLIENT_ID     Client ID of the YNAB OAuth application
  *   YNAB_OAUTH_CLIENT_SECRET Client secret of the YNAB OAuth application
- *   ALLOWED_YNAB_USER_ID     The one YNAB user id allowed to sign in
+ *   ALLOWED_YNAB_USER_ID     The one YNAB user id allowed to sign in, or "*" for any YNAB account
  */
 import {
   createCipheriv,
@@ -36,6 +36,8 @@ export const AUTH_CODE_TTL = 120; // 2 minutes
 export const YNAB_LOGIN_TTL = 600; // 10 minutes to finish signing in at YNAB
 export const SCOPE = "ynab";
 export const MIN_SECRET_LENGTH = 32;
+/** ALLOWED_YNAB_USER_ID value that lets any YNAB account sign in. */
+export const ANY_YNAB_USER = "*";
 
 // Redirect URIs a client may register. claude.ai (web, desktop, mobile) uses the
 // fixed callback; Claude Code uses a loopback redirect on a random port.
@@ -72,9 +74,15 @@ export function oauthConfig() {
 
 export type OAuthConfig = ReturnType<typeof oauthConfig>;
 
-/** YNAB user ids are UUIDs; compare them case-insensitively and in constant time. */
+/**
+ * YNAB user ids are UUIDs; compare them case-insensitively and in constant time.
+ * ANY_YNAB_USER admits every YNAB account. It has to be set explicitly: an
+ * unset ALLOWED_YNAB_USER_ID leaves OAuth unconfigured instead of open.
+ */
 export function isAllowedYnabUser(userId: unknown, cfg: OAuthConfig): boolean {
-  return typeof userId === "string" && safeEqual(userId.toLowerCase(), cfg.allowedYnabUserId);
+  if (typeof userId !== "string" || userId === "") return false;
+  if (cfg.allowedYnabUserId === ANY_YNAB_USER) return true;
+  return safeEqual(userId.toLowerCase(), cfg.allowedYnabUserId);
 }
 
 export function isOAuthConfigured(): boolean {
