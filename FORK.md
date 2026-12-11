@@ -14,6 +14,12 @@ fork adds.
 - **Sign in with YNAB**: each request acts with the signed-in user's own YNAB
   token. Only the YNAB user in `ALLOWED_YNAB_USER_ID` is let in, unless it is
   set to `*`, which lets in any YNAB account.
+- **Any MCP client can connect**: a client may register any `https` callback,
+  or an `http` one on `localhost`, `127.0.0.1` or `[::1]`. Because any site can
+  register, `/authorize` first shows a page naming the site that would receive
+  access, and nothing is sent to YNAB until the person approves it there.
+  Custom-scheme callbacks (`myapp://`) are refused. A refused registration is
+  logged with the callbacks it asked for.
 - **Writes are off by default**: tools that change YNAB are hidden unless
   `YNAB_ALLOW_WRITES=true`. Upstream's `YNAB_READ_ONLY=true` still turns them
   off when both are set.

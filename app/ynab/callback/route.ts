@@ -14,7 +14,7 @@ import {
   type OAuthConfig,
   type YnabStatePayload,
 } from "../../../lib/oauth";
-import { LOGIN_COOKIE, LOGIN_COOKIE_PATH, errorPage } from "../../../lib/pages";
+import { LOGIN_COOKIE, LOGIN_COOKIE_PATH, errorPage, readCookie } from "../../../lib/pages";
 import { exchangeYnabCode, fetchYnabUserId } from "../../../lib/ynab-oauth";
 
 // YNAB redirects here after sign-in. Checks the state against the login
@@ -24,16 +24,6 @@ import { exchangeYnabCode, fetchYnabUserId } from "../../../lib/ynab-oauth";
 export const dynamic = "force-dynamic";
 
 const CLEAR_COOKIE = `${LOGIN_COOKIE}=; Path=${LOGIN_COOKIE_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
-
-function readCookie(req: Request, name: string): string | undefined {
-  const header = req.headers.get("cookie");
-  if (!header) return undefined;
-  for (const part of header.split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
-  }
-  return undefined;
-}
 
 function backToClient(cfg: OAuthConfig, st: YnabStatePayload, params: Record<string, string>) {
   const url = new URL(st.redirect_uri);
@@ -61,7 +51,7 @@ export async function GET(req: Request) {
   const ck = verify("ycookie", readCookie(req, LOGIN_COOKIE), cfg.signingSecret);
   if (!st || !ck || !safeEqual(st.n, ck.n)) {
     return errorPage(
-      "This sign-in link is invalid or has expired, or it was started in another browser. Start again from Claude.",
+      "This sign-in link is invalid or has expired, or it was started in another browser. Start again from the app.",
       400,
       { "Set-Cookie": CLEAR_COOKIE },
     );

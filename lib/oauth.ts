@@ -39,10 +39,15 @@ export const MIN_SECRET_LENGTH = 32;
 /** ALLOWED_YNAB_USER_ID value that lets any YNAB account sign in. */
 export const ANY_YNAB_USER = "*";
 
-// Redirect URIs a client may register. claude.ai (web, desktop, mobile) uses the
-// fixed callback; Claude Code uses a loopback redirect on a random port.
-const HOSTED_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback"]);
-const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?\/callback$/;
+export const CONSENT_TTL = 600; // 10 minutes to answer the consent page
+
+// Redirect URIs a client may register: any https address, or plain http on
+// this computer (native apps listen on a loopback port). Nothing else, so a
+// code is never sent over an unencrypted network or to a script address.
+// Because any site can register, /authorize always asks the person first.
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Keeps a signed client_id, which lists its redirect URIs, well inside the size verify() accepts. */
+export const MAX_REDIRECT_URI_LENGTH = 255;
 
 export class OAuthConfigError extends Error {}
 
@@ -102,21 +107,34 @@ function parseUrl(uri: string): URL | undefined {
   }
 }
 
-function isLoopback(uri: string): boolean {
-  return LOOPBACK.test(uri) && parseUrl(uri) !== undefined;
+/** A parsed redirect URI, or undefined if it has credentials, a fragment, or is too long. */
+function parseRedirectUri(uri: string): URL | undefined {
+  if (uri.length > MAX_REDIRECT_URI_LENGTH || uri.includes("#")) return undefined;
+  const url = parseUrl(uri);
+  if (!url || url.username || url.password) return undefined;
+  return url;
+}
+
+export function isLoopbackRedirectUri(uri: string): boolean {
+  const url = parseRedirectUri(uri);
+  return url !== undefined && url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
 }
 
 export function isAllowedRedirectUri(uri: string): boolean {
-  return HOSTED_CALLBACKS.has(uri) || isLoopback(uri);
+  return parseRedirectUri(uri)?.protocol === "https:" || isLoopbackRedirectUri(uri);
 }
 
-/** Loopback redirects match regardless of port (RFC 8252 section 7.3). */
+/**
+ * Hosted redirects must match exactly. Loopback redirects match regardless of
+ * port (RFC 8252 section 7.3).
+ */
 export function redirectUriMatches(registered: string, presented: string): boolean {
-  if (registered === presented) return isAllowedRedirectUri(presented);
-  if (!isLoopback(registered) || !isLoopback(presented)) return false;
+  if (!isAllowedRedirectUri(presented)) return false;
+  if (registered === presented) return true;
+  if (!isLoopbackRedirectUri(registered) || !isLoopbackRedirectUri(presented)) return false;
   const a = parseUrl(registered) as URL;
   const b = parseUrl(presented) as URL;
-  return a.hostname === b.hostname && a.pathname === b.pathname;
+  return a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 
 export function safeEqual(a: string, b: string): boolean {
@@ -143,7 +161,7 @@ export function nowSeconds(): number {
 // never be replayed as another (e.g. a client_id used as an access token).
 // ---------------------------------------------------------------------------
 
-type Kind = "client" | "code" | "access" | "refresh" | "ystate" | "ycookie";
+type Kind = "client" | "code" | "access" | "refresh" | "ystate" | "ycookie" | "consent";
 
 export interface ClientPayload {
   redirect_uris: string[];
@@ -200,6 +218,18 @@ export interface YnabStatePayload {
   exp: number;
 }
 
+/**
+ * HttpOnly cookie set with the consent page. The page's form carries the same
+ * nonce, which another site cannot read, so only the browser that was shown
+ * the page can approve it, and only for the request it was shown (the hash).
+ */
+export interface ConsentPayload {
+  n: string;
+  /** Hash of the authorization request the page described. */
+  h: string;
+  exp: number;
+}
+
 /** HttpOnly cookie holding the YNAB PKCE verifier and the same nonce. */
 export interface YnabCookiePayload {
   n: string;
@@ -214,6 +244,7 @@ interface PayloadByKind {
   refresh: RefreshPayload;
   ystate: YnabStatePayload;
   ycookie: YnabCookiePayload;
+  consent: ConsentPayload;
 }
 
 function keyFor(kind: Kind, secret: string): Buffer {
